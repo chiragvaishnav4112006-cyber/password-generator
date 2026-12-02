@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Random Password Generator</title>
+<style>
+  :root { --bg:#f4f6fb; --card:#fff; --text:#1f2430; --muted:#6b7280; --border:#d9dee8; --accent:#3b6df0; --field:#f0f2f7; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#12151c; --card:#1b1f2a; --text:#e8ebf2; --muted:#9aa3b5; --border:#2d3342; --accent:#6f93ff; --field:#242a38; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; min-height:100vh; display:flex; justify-content:center; align-items:flex-start; padding:24px 12px;
+         background:var(--bg); color:var(--text); font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; }
+  .card { width:100%; max-width:440px; background:var(--card); border:1px solid var(--border); border-radius:14px; padding:22px; }
+  h1 { font-size:1.3rem; margin:0 0 4px; }
+  p.sub { margin:0 0 18px; color:var(--muted); font-size:.9rem; }
+  .row { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:8px; }
+  input[type=range] { width:100%; accent-color:var(--accent); margin-bottom:14px; }
+  input[type=number] { width:70px; padding:6px; border:1px solid var(--border); border-radius:8px; background:var(--field); color:var(--text); }
+  fieldset { border:1px solid var(--border); border-radius:10px; margin:0 0 12px; padding:10px 12px; }
+  legend { font-size:.85rem; color:var(--muted); padding:0 6px; }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  label.chk { display:flex; align-items:center; gap:8px; font-size:.95rem; cursor:pointer; }
+  .out { width:100%; padding:12px; margin:14px 0 10px; font-family:ui-monospace,Menlo,Consolas,monospace; font-size:1.05rem;
+         text-align:center; word-break:break-all; background:var(--field); border:1px solid var(--border); border-radius:10px; min-height:48px; }
+  .bar { height:12px; background:var(--field); border-radius:6px; overflow:hidden; }
+  .fill { height:100%; width:0; background:#999; transition:width .2s, background .2s; }
+  .strength { text-align:center; font-size:.9rem; margin:6px 0 14px; }
+  .btns { display:flex; gap:10px; }
+  button { flex:1; padding:11px; border:0; border-radius:10px; font-size:.95rem; cursor:pointer; background:var(--accent); color:#fff; }
+  button.alt { background:var(--field); color:var(--text); border:1px solid var(--border); }
+  .msg { text-align:center; min-height:1.3em; margin-top:10px; font-size:.85rem; color:var(--muted); }
+  .msg.err { color:#d9534f; }
+  h2 { font-size:.9rem; margin:16px 0 6px; color:var(--muted); font-weight:600; }
+  ul { list-style:none; margin:0; padding:0; }
+  li { font-family:ui-monospace,Menlo,Consolas,monospace; font-size:.85rem; padding:7px 8px; border-bottom:1px solid var(--border);
+       cursor:pointer; word-break:break-all; }
+  li:last-child { border-bottom:0; }
+  .note { font-size:.75rem; color:var(--muted); margin-top:12px; text-align:center; }
+</style>
+</head>
+<body>
+<main class="card">
+  <h1>Random Password Generator</h1>
+  <p class="sub">Secure passwords generated right in your browser.</p>
+
+  <div class="row">
+    <label for="len">Length</label>
+    <input type="number" id="lenNum" min="8" max="64" value="16" aria-label="Password length">
+  </div>
+  <input type="range" id="len" min="8" max="64" value="16">
+
+  <fieldset>
+    <legend>Character types (pick at least 2)</legend>
+    <div class="grid">
+      <label class="chk"><input type="checkbox" data-type="upper" checked> Uppercase</label>
+      <label class="chk"><input type="checkbox" data-type="lower" checked> Lowercase</label>
+      <label class="chk"><input type="checkbox" data-type="digits" checked> Numbers</label>
+      <label class="chk"><input type="checkbox" data-type="symbols" checked> Symbols</label>
+    </div>
+  </fieldset>
+  <label class="chk"><input type="checkbox" id="ambig"> Exclude ambiguous characters (0 O o 1 l I |)</label>
+
+  <div class="out" id="out" aria-live="polite"></div>
+  <div class="bar"><div class="fill" id="fill"></div></div>
+  <div class="strength" id="strength">Strength: -</div>
+
+  <div class="btns">
+    <button id="gen">Generate</button>
+    <button id="copy" class="alt">Copy to Clipboard</button>
+  </div>
+  <div class="msg" id="msg"></div>
+
+  <h2>Last 5 passwords (this session only)</h2>
+  <ul id="history"></ul>
+  <p class="note">Nothing is saved or sent anywhere. Click a history item to copy it.</p>
+</main>
+
+<script>
+const SETS = {
+  upper: "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+  lower: "abcdefghijklmnopqrstuvwxyz",
+  digits: "0123456789",
+  symbols: "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
+};
+const AMBIGUOUS = new Set("0Oo1lI|");
+const MIN = 8, MAX = 64;
+const history = [];
+
+const $ = id => document.getElementById(id);
+const range = $("len"), num = $("lenNum"), out = $("out"), msg = $("msg"), ambig = $("ambig");
+const boxes = [...document.querySelectorAll("input[data-type]")];
+
+// Unbiased secure random integer in [0, n) using crypto.getRandomValues
+function randInt(n) {
+  const limit = Math.floor(4294967296 / n) * n;
+  const buf = new Uint32Array(1);
+  do { crypto.getRandomValues(buf); } while (buf[0] >= limit);
+  return buf[0] % n;
+}
+const pick = s => s[randInt(s.length)];
+
+function selectedPools() {
+  return boxes.filter(b => b.checked).map(b => {
+    let chars = SETS[b.dataset.type];
+    if (ambig.checked) chars = [...chars].filter(c => !AMBIGUOUS.has(c)).join("");
+    return chars;
+  });
+}
+
+function generate(length, pools) {
+  const chars = pools.map(pick); // guarantee one from each selected type
+  const all = pools.join("");
+  while (chars.length < length) chars.push(pick(all));
+  for (let i = chars.length - 1; i > 0; i--) { // Fisher-Yates shuffle
+    const j = randInt(i + 1);
+    [chars[i], chars[j]] = [chars[j], chars[i]];
+  }
+  return chars.join("");
+}
+
+function strength(length, pools) {
+  const entropy = length * Math.log2(pools.join("").length);
+  if (entropy < 60) return ["Weak", "#d9534f", Math.max(0.1, entropy / 60 * 0.33)];
+  if (entropy < 90) return ["Medium", "#f0ad4e", 0.33 + (entropy - 60) / 30 * 0.33];
+  return ["Strong", "#5cb85c", Math.min(1, 0.66 + (entropy - 90) / 60 * 0.34)];
+}
+
+function currentLength() {
+  const n = parseInt(num.value, 10);
+  return Number.isInteger(n) && n >= MIN && n <= MAX ? n : null;
+}
+
+function showMsg(text, isErr) { msg.textContent = text; msg.className = "msg" + (isErr ? " err" : ""); }
+
+function updateStrength() {
+  const len = currentLength(), pools = selectedPools();
+  if (len === null || pools.length < 2) { $("fill").style.width = "0"; $("strength").textContent = "Strength: -"; return; }
+  const [label, color, frac] = strength(len, pools);
+  $("fill").style.width = (frac * 100) + "%";
+  $("fill").style.background = color;
+  $("strength").textContent = "Strength: " + label;
+}
+
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); showMsg("Copied to clipboard"); }
+  catch (e) { showMsg("Could not copy automatically. Select and copy manually.", true); }
+}
+
+function renderHistory() {
+  const ul = $("history");
+  ul.innerHTML = "";
+  history.forEach(p => {
+    const li = document.createElement("li");
+    li.textContent = p;
+    li.title = "Click to copy";
+    li.addEventListener("click", () => copyText(p));
+    ul.appendChild(li);
+  });
+}
+
+function onGenerate() {
+  const len = currentLength(), pools = selectedPools();
+  if (len === null) return showMsg("Length must be between " + MIN + " and " + MAX + ".", true);
+  if (pools.length < 2) return showMsg("Please select at least 2 character types.", true);
+  const pw = generate(len, pools);
+  out.textContent = pw;
+  updateStrength();
+  history.unshift(pw);
+  if (history.length > 5) history.pop();
+  renderHistory();
+  copyText(pw); // auto-copy on generation
+}
+
+range.addEventListener("input", () => { num.value = range.value; updateStrength(); });
+num.addEventListener("input", () => { if (currentLength() !== null) range.value = num.value; updateStrength(); });
+boxes.concat(ambig).forEach(b => b.addEventListener("change", updateStrength));
+$("gen").addEventListener("click", onGenerate);
+$("copy").addEventListener("click", () => { if (out.textContent) copyText(out.textContent); });
+
+onGenerate();
+</script>
+</body>
+</html>
